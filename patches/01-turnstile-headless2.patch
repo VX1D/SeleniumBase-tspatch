@@ -100,7 +100,7 @@
                  self._detect_os_version(user_agent)
 --- a/seleniumbase/undetected/cdp_driver/element.py
 +++ b/seleniumbase/undetected/cdp_driver/element.py
-@@ -594,71 +594,142 @@
+@@ -594,71 +594,148 @@
          x_offset = int(x)
          y_offset = int(y)
          try:
@@ -160,20 +160,6 @@
 -                    force=0.5,
 -                )
 -            )
--        )
--        asyncio.create_task(
--            self._tab.send(
--                cdp.input_.dispatch_mouse_event(
--                    "mouseReleased",
--                    x=x_pos + x_offset,
--                    y=y_pos + y_offset,
--                    modifiers=modifiers,
--                    button=cdp.input_.MouseButton(button),
--                    buttons=buttons,
--                    click_count=1,
--                    force=0.0,
--                )
--            ),
 -        )
 +
 +        _jx = _jy = 0.0
@@ -281,17 +267,28 @@
 +        )):
 +            return True
 +        await asyncio.sleep(random.uniform(0.05, 0.12))
-+        if not await _send_event(cdp.input_.dispatch_mouse_event(
-+            "mouseReleased",
-+            x=tx,
-+            y=ty,
-+            modifiers=modifiers,
-+            button=cdp.input_.MouseButton(button),
-+            buttons=0,
-+            click_count=1,
-+            force=0.0,
-+        )):
-+            return True
++        # Fire-and-forget release: a click can open a JS dialog, which blocks
++        # the CDP mouseReleased response until the dialog is dismissed.
+         asyncio.create_task(
+             self._tab.send(
+                 cdp.input_.dispatch_mouse_event(
+                     "mouseReleased",
+-                    x=x_pos + x_offset,
+-                    y=y_pos + y_offset,
++                    x=tx,
++                    y=ty,
+                     modifiers=modifiers,
+                     button=cdp.input_.MouseButton(button),
+-                    buttons=buttons,
++                    buttons=0,
+                     click_count=1,
+                     force=0.0,
+                 )
+-            ),
+-        )
++            )
++        )
++        await asyncio.sleep(0)
 +        try:
 +            self._tab._last_mouse_pos = (tx, ty)
 +        except Exception:
