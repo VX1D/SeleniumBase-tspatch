@@ -1,12 +1,9 @@
-# SeleniumBase 4.60.5 — Cloudflare Turnstile / headless2 CDP patch
+# SeleniumBase-tspatch
 
-Patch set for **SeleniumBase 4.60.5** that makes `solve_captcha()` work against
-the Turnstile changes Cloudflare rolled out around 14–24 December 2026.
-
-The required patch is `patches/01-turnstile-headless2.patch`. Everything else
+required patch is `patches/01-turnstile-headless2.patch`. Everything else
 (`no-xvfb`, hardening, mycdp) is optional and can be applied independently.
 
-## What changed in Cloudflare Turnstile
+## What changed
 
 - The widget moved into a **closed shadow root**: the iframe is inside
   `<template shadowrootmode="closed">`, and the checkbox is in another closed
