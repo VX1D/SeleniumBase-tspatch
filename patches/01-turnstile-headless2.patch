@@ -1,0 +1,317 @@
+--- a/seleniumbase/core/sb_cdp.py
++++ b/seleniumbase/core/sb_cdp.py
+@@ -2478,10 +2478,11 @@
+                 " <DEBUG> sb.click_with_offset(%s, %s, %s, center=%s)"
+                 % (displayed_selector, x, y, center)
+             )
+-        element.click_with_offset(x=x, y=y, center=center)
++        _click_sent = element.click_with_offset(x=x, y=y, center=center)
+         self.__slow_mode_pause_if_set()
+         if not self.__is_using_fast_mode():
+             self.loop.run_until_complete(self.page.wait(0.2))
++        return _click_sent
+ 
+     def stop(self):
+         """Same as quit()"""
+@@ -2750,15 +2751,15 @@
+         return False
+ 
+     def solve_captcha(self):
+-        self.__click_captcha(use_cdp=True)
++        return self.__click_captcha(use_cdp=True)
+ 
+     def click_captcha(self):
+         """Same as solve_captcha()"""
+-        self.__click_captcha(use_cdp=True)
++        return self.__click_captcha(use_cdp=True)
+ 
+     def gui_click_captcha(self):
+         """Use PyAutoGUI to click the CAPTCHA"""
+-        self.__click_captcha(use_cdp=False)
++        return self.__click_captcha(use_cdp=False)
+ 
+     def __click_captcha(self, use_cdp=False):
+         """Uses PyAutoGUI unless use_cdp == True"""
+@@ -2940,7 +2941,10 @@
+                 with gui_lock:  # Prevent issues with multiple processes
+                     self.bring_active_window_to_front()
+                     time.sleep(0.05)
+-                    self.click_with_offset(selector, x_offset, y_offset)
++                    if self.click_with_offset(
++                        selector, x_offset, y_offset
++                    ) is False:
++                        return False
+                     time.sleep(0.05)
+             else:
+                 self.gui_click_x_y(x, y)
+--- a/seleniumbase/undetected/cdp_driver/browser.py
++++ b/seleniumbase/undetected/cdp_driver/browser.py
+@@ -451,7 +451,7 @@
+             _cdp_mobile_mode = kwargs["mobile"]
+         if "recorder" in kwargs:
+             _cdp_recorder = kwargs["recorder"]
+-        headless = self.config.headless
++        headless = self.config.headless or getattr(sb_config, "headless2", False)
+         await connection.sleep(0.01)
+         await connection.send(cdp.network.enable())
+         await connection.sleep(0.01)
+@@ -462,6 +462,14 @@
+         if _cdp_locale:
+             _accept_language, _ = shared_utils.normalize_locale(_cdp_locale)
+             await connection.set_locale(_cdp_locale)
++        if getattr(sb_config, "headless2", False) and not _cdp_user_agent:
++            _ua = await self.main_tab.evaluate("navigator.userAgent")
++            if _ua:
++                _cdp_user_agent = (
++                    _ua.replace("Headless", "")
++                    if isinstance(_ua, str) and "Headless" in _ua
++                    else _ua
++                )
+         if _cdp_user_agent or _accept_language or _cdp_platform or headless:
+             if (
+                 (headless and not _cdp_user_agent)
+--- a/seleniumbase/undetected/cdp_driver/connection.py
++++ b/seleniumbase/undetected/cdp_driver/connection.py
+@@ -481,6 +481,16 @@
+                 if entry[0] not in seen_names:
+                     brand_entries.append(entry)
+                     seen_names.add(entry[0])
++            if primary_entry:
++                _primary_brand = primary_entry[0]
++                _grease_brand = next(
++                    (e[0] for e in brand_entries if e[0].startswith("Not/")),
++                    None,
++                )
++                _brand_order = {_primary_brand: 0}
++                if _grease_brand:
++                    _brand_order[_grease_brand] = 1
++                brand_entries.sort(key=lambda _e: _brand_order.get(_e[0], 2))
+         brands = [
+             cdp.emulation.UserAgentBrandVersion(brand=name, version=major)
+             for name, major, _ in brand_entries
+@@ -502,6 +512,8 @@
+         elif ua_platform == "macOS":
+             mac_ver = platform.mac_ver()[0]
+             platform_version = mac_ver or platform.release()
++        elif ua_platform == "Linux":
++            platform_version = ""
+         else:
+             platform_version = (
+                 self._detect_os_version(user_agent)
+--- a/seleniumbase/undetected/cdp_driver/element.py
++++ b/seleniumbase/undetected/cdp_driver/element.py
+@@ -594,71 +594,142 @@
+         x_offset = int(x)
+         y_offset = int(y)
+         try:
+-            position = (await self.get_position_async())
+-            width = position.width
+-            height = position.height
+-            x_pos = position.left
+-            y_pos = position.top
+-            center_pos = (await self.get_position_async()).center
++            position = await self.get_position_async()
++            center_pos = position.center
+         except AttributeError:
+-            return
++            return False
+         if not center_pos:
+             logger.warning("Could not calculate box model for %s", self)
+-            return
++            return False
+         if center:
+-            x_pos = center_pos[0]
+-            y_pos = center_pos[1]
+-            width = 0
+-            height = 0
++            x_pos, y_pos = center_pos
+             logger.debug("Clicking on location: %.2f, %.2f" % center_pos)
+         else:
++            x_pos, y_pos = position.left, position.top
+             logger.debug("Clicking on location: %.2f, %.2f" % (x_pos, y_pos))
+-        with suppress(Exception):
+-            await self.mouse_move_async()
+-            await asyncio.sleep(random.uniform(0.0035, 0.0048))
+-        script1 = 'sessionStorage.getItem("pxsid") !== null;'
+-        script2 = 'sessionStorage.getItem("PIM-SESSION-ID") !== null;'
+-        using_px = True
+-        using_pim = True
+-        with suppress(Exception):
+-            using_px = await self.tab.evaluate(script1)
+-        with suppress(Exception):
+-            using_pim = await self.tab.evaluate(script2)
+-        if not using_px and not using_pim:
+-            asyncio.create_task(
+-                self.flash_async(
+-                    x_offset=x_offset - (width / 2),
+-                    y_offset=y_offset - (height / 2),
+-                ),
+-            )
+-        asyncio.create_task(
+-            self._tab.send(
+-                cdp.input_.dispatch_mouse_event(
+-                    "mousePressed",
+-                    x=x_pos + x_offset,
+-                    y=y_pos + y_offset,
+-                    modifiers=modifiers,
+-                    button=cdp.input_.MouseButton(button),
+-                    buttons=buttons,
+-                    click_count=1,
+-                    force=0.5,
+-                )
+-            )
+-        )
+-        asyncio.create_task(
+-            self._tab.send(
+-                cdp.input_.dispatch_mouse_event(
+-                    "mouseReleased",
+-                    x=x_pos + x_offset,
+-                    y=y_pos + y_offset,
+-                    modifiers=modifiers,
+-                    button=cdp.input_.MouseButton(button),
+-                    buttons=buttons,
+-                    click_count=1,
+-                    force=0.0,
+-                )
+-            ),
+-        )
++
++        _jx = _jy = 0.0
++        if not center and position.width > 100 and position.height > 20:
++            _jx = random.uniform(-2.0, 2.0)
++            _jy = random.uniform(-2.0, 2.0)
++        tx = x_pos + x_offset + _jx
++        ty = y_pos + y_offset + _jy
++
++        _last_pos = getattr(self._tab, "_last_mouse_pos", None)
++        if (
++            isinstance(_last_pos, (tuple, list))
++            and len(_last_pos) == 2
++        ):
++            start_x, start_y = float(_last_pos[0]), float(_last_pos[1])
++        elif not center and position.width > 100:
++            start_x = x_pos + position.width * random.uniform(0.55, 0.85)
++            start_y = y_pos + position.height * random.uniform(0.30, 0.70)
++        else:
++            start_x, start_y = center_pos
++
++        _dx, _dy = tx - start_x, ty - start_y
++        _dist = (_dx * _dx + _dy * _dy) ** 0.5
++        if _dist < 45:
++            start_x = tx - random.uniform(25, 65)
++            start_y = ty - random.uniform(10, 35)
++            _dx, _dy = tx - start_x, ty - start_y
++            _dist = (_dx * _dx + _dy * _dy) ** 0.5
++        if _dist < 1:
++            _dist = 1.0
++        _perp_x, _perp_y = -_dy / _dist, _dx / _dist
++        _bend1 = _dist * random.uniform(-0.12, 0.12)
++        _bend2 = _dist * random.uniform(-0.12, 0.12)
++        _ctrl1 = _dist * random.uniform(0.18, 0.42)
++        _ctrl2 = _dist * random.uniform(0.55, 0.82)
++        _ctrl1_x = start_x + _dx * _ctrl1 + _perp_x * _bend1
++        _ctrl1_y = start_y + _dy * _ctrl1 + _perp_y * _bend1
++        _ctrl2_x = start_x + _dx * _ctrl2 + _perp_x * _bend2
++        _ctrl2_y = start_y + _dy * _ctrl2 + _perp_y * _bend2
++        _duration = max(
++            0.30,
++            min(0.95, 0.18 + _dist / random.uniform(850.0, 1400.0)),
++        )
++
++        def _bezier(_t, _a, _b, _c, _d):
++            _mt = 1.0 - _t
++            return (
++                _mt * _mt * _mt * _a
++                + 3.0 * _mt * _mt * _t * _b
++                + 3.0 * _mt * _t * _t * _c
++                + _t * _t * _t * _d
++            )
++
++        async def _send_event(_event):
++            try:
++                await asyncio.wait_for(self._tab.send(_event), timeout=2)
++            except asyncio.TimeoutError:
++                return False
++            return True
++
++        if not await _send_event(cdp.input_.dispatch_mouse_event(
++            "mouseMoved", x=start_x, y=start_y, buttons=0
++        )):
++            return True
++        await asyncio.sleep(random.uniform(0.02, 0.05))
++        _elapsed = 0.0
++        _paused = False
++        while _elapsed < _duration:
++            _dt = random.uniform(0.006, 0.018)
++            _dt = min(_dt, _duration - _elapsed)
++            _elapsed += _dt
++            _u = min(1.0, _elapsed / _duration)
++            _s = _u * _u * _u * (_u * (_u * 6.0 - 15.0) + 10.0)
++            _x = _bezier(_s, start_x, _ctrl1_x, _ctrl2_x, tx)
++            _y = _bezier(_s, start_y, _ctrl1_y, _ctrl2_y, ty)
++            if _u < 0.98:
++                _x += random.uniform(-0.35, 0.35)
++                _y += random.uniform(-0.35, 0.35)
++            if not await _send_event(cdp.input_.dispatch_mouse_event(
++                "mouseMoved", x=_x, y=_y, buttons=0
++            )):
++                return True
++            await asyncio.sleep(_dt)
++            if (
++                not _paused
++                and 0.25 < _u < 0.75
++                and random.random() < 0.03
++            ):
++                _paused = True
++                await asyncio.sleep(random.uniform(0.015, 0.05))
++        if not await _send_event(cdp.input_.dispatch_mouse_event(
++            "mouseMoved", x=tx, y=ty, buttons=0
++        )):
++            return True
++        await asyncio.sleep(random.uniform(0.03, 0.09))
++        if not await _send_event(cdp.input_.dispatch_mouse_event(
++            "mousePressed",
++            x=tx,
++            y=ty,
++            modifiers=modifiers,
++            button=cdp.input_.MouseButton(button),
++            buttons=buttons,
++            click_count=1,
++            force=0.5,
++        )):
++            return True
++        await asyncio.sleep(random.uniform(0.05, 0.12))
++        if not await _send_event(cdp.input_.dispatch_mouse_event(
++            "mouseReleased",
++            x=tx,
++            y=ty,
++            modifiers=modifiers,
++            button=cdp.input_.MouseButton(button),
++            buttons=0,
++            click_count=1,
++            force=0.0,
++        )):
++            return True
++        try:
++            self._tab._last_mouse_pos = (tx, ty)
++        except Exception:
++            pass
++        await asyncio.sleep(random.uniform(0.03, 0.08))
++        return True
+ 
+     async def mouse_move_async(self):
+         """
+--- a/seleniumbase/undetected/cdp_driver/tab.py
++++ b/seleniumbase/undetected/cdp_driver/tab.py
+@@ -393,7 +393,10 @@
+         with suppress(Exception):
+             # This section calls solve_captcha() automatically as needed
+             page_title = await self.get_title()
+-            if "..." in page_title or "…" in page_title:
++            if (
++                ("..." in page_title or "…" in page_title)
++                and not getattr(sb_config, "headless2", False)
++            ):
+                 await asyncio.sleep(0.65)  # See if resolved automatically
+                 if await asyncio.to_thread(shared_utils.is_linux):
+                     await asyncio.sleep(0.222)  # Add wait time on Linux

@@ -1,0 +1,10 @@
+--- a/mycdp/__init__.py
++++ b/mycdp/__init__.py
+@@ -26,6 +26,7 @@
+     system_info,
+     target,
+     web_mcp,
++    inspector,
+ )
+ 
+ # Instead of importing everything, make a list of all available imports.

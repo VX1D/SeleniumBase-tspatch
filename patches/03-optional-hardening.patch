@@ -1,0 +1,86 @@
+--- a/seleniumbase/undetected/__init__.py
++++ b/seleniumbase/undetected/__init__.py
+@@ -596,6 +596,13 @@
+         super().start_session(capabilities)
+ 
+     def quit(self):
++        _chrome_children = []
++        try:
++            import psutil as _psutil
++            if getattr(self, 'browser_pid', None):
++                _chrome_children = _psutil.Process(self.browser_pid).children(recursive=True)
++        except Exception:
++            pass
+         try:
+             logger.debug("Terminating the UC browser")
+             os.kill(self.browser_pid, 15)
+@@ -611,6 +618,11 @@
+             logger.debug(e, exc_info=True)
+         except Exception:
+             pass
++        for _child_proc in _chrome_children:
++            try:
++                _child_proc.kill()
++            except Exception:
++                pass
+         with suppress(Exception):
+             self.stop_client()
+         with suppress(Exception):
+--- a/seleniumbase/undetected/cdp_driver/browser.py
++++ b/seleniumbase/undetected/cdp_driver/browser.py
+@@ -1093,6 +1093,13 @@
+         with suppress(Exception):
+             connection_id = self.connection.websocket.id.hex
+         close_success = False
++        _chrome_children = []
++        try:
++            import psutil as _psutil
++            if getattr(self, '_process_pid', None):
++                _chrome_children = _psutil.Process(self._process_pid).children(recursive=True)
++        except Exception:
++            pass
+         try:
+             if self.connection:
+                 if (
+@@ -1200,6 +1207,11 @@
+                     logger.debug("Process has been terminated: %d." % p.pid)
+                 for p in alive:
+                     logger.debug("Process is still alive: %d." % p.pid)
++        for _child_proc in _chrome_children:
++            try:
++                _child_proc.kill()
++            except Exception:
++                pass
+         if "loop" in locals() and loop and not loop.is_closed():
+             with suppress(Exception):
+                 if not loop.is_running():
+--- a/seleniumbase/undetected/cdp_driver/connection.py
++++ b/seleniumbase/undetected/cdp_driver/connection.py
+@@ -31,6 +31,8 @@
+ GLOBAL_DELAY = 0.005
+ MAX_SIZE: int = 2**28
+ PING_TIMEOUT: int = 1800  # 30 minutes
++import os as _env_os
++_SB_CDP_CMD_TIMEOUT_S = float(_env_os.environ.get("SB_CDP_CMD_TIMEOUT_S", "45") or "45")
+ TargetType = cdp.target.TargetInfo | cdp.target.TargetID
+ logging.getLogger("asyncio").setLevel(logging.CRITICAL)
+ logger = logging.getLogger("uc.connection")
+@@ -722,7 +724,7 @@
+                     message=".*coroutine.*",
+                 )
+                 try:
+-                    return await tx
++                    return await asyncio.wait_for(tx, timeout=_SB_CDP_CMD_TIMEOUT_S)
+                 except ProtocolException as e:
+                     e.message += f"\ncommand:{tx.method}\nparams:{tx.params}"
+                     raise e
+@@ -894,9 +896,6 @@
+                         % (type(e).__name__, e.args, message),
+                         exc_info=True,
+                     )
+-                    continue
+-                except KeyError as e:
+-                    logger.info("KeyError: %s" % e, exc_info=True)
+                     continue
+                 try:
+                     if type(event) in self.connection.handlers:

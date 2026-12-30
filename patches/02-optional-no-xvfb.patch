@@ -1,0 +1,124 @@
+--- a/seleniumbase/core/browser_launcher.py
++++ b/seleniumbase/core/browser_launcher.py
+@@ -1120,8 +1120,10 @@
+                 shared_utils.pip_install("pyautogui", version="Latest")
+                 import pyautogui
+     except Exception:
+-        print("\nPyAutoGUI required! Installing now...")
+-        shared_utils.pip_install("pyautogui", version="Latest")
++        import importlib.util as _importlib_util
++        if _importlib_util.find_spec("pyautogui") is None and os.environ.get("SB_NO_XVFB", "0") != "1":
++            print("\nPyAutoGUI required! Installing now...")
++            shared_utils.pip_install("pyautogui", version="Latest")
+         try:
+             import pyautogui
+         except Exception:
+@@ -5578,6 +5580,35 @@
+                                     "w3c", True
+                                 )
+                             if (
++                                (headless or headless2)
++                                and getattr(sb_config, "headless2", False)
++                                and os.environ.get("SB_NO_XVFB", "0") == "1"
++                                and not user_agent
++                            ):
++                                _ua = getattr(sb_config, "uc_agent_cache", None)
++                                if not _ua:
++                                    _chrome_major = str(
++                                        major_chrome_version
++                                        or use_version
++                                        or "120"
++                                    ).split(".", 1)[0]
++                                    if not _chrome_major.isdigit():
++                                        _chrome_major = "120"
++                                    _platform_token = (
++                                        "X11; Linux x86_64" if IS_LINUX
++                                        else "Windows NT 10.0; Win64; x64" if IS_WINDOWS
++                                        else "Macintosh; Intel Mac OS X 10_15_7"
++                                    )
++                                    _ua = (
++                                        "Mozilla/5.0 (%s) AppleWebKit/537.36 "
++                                        "(KHTML, like Gecko) Chrome/%s.0.0.0 Safari/537.36"
++                                    ) % (_platform_token, _chrome_major)
++                                user_agent = _ua
++                                chrome_options.add_argument(
++                                    "--user-agent=%s" % user_agent
++                                )
++                                sb_config.uc_agent_cache = user_agent
++                            if (
+                                 (not user_agent or "Headless" in user_agent)
+                                 and uc_chrome_version
+                                 and uc_chrome_version >= 117
+--- a/seleniumbase/core/sb_cdp.py
++++ b/seleniumbase/core/sb_cdp.py
+@@ -2265,8 +2265,10 @@
+                         shared_utils.pip_install("pyautogui", version="Latest")
+                         import pyautogui
+             except Exception:
+-                print("\nPyAutoGUI required! Installing now...")
+-                shared_utils.pip_install("pyautogui", version="Latest")
++                import importlib.util as _importlib_util
++                if _importlib_util.find_spec("pyautogui") is None and os.environ.get("SB_NO_XVFB", "0") != "1":
++                    print("\nPyAutoGUI required! Installing now...")
++                    shared_utils.pip_install("pyautogui", version="Latest")
+                 try:
+                     import pyautogui
+                 except Exception:
+@@ -2277,6 +2279,7 @@
+                             or (hasattr(sb_config, "xvfb") and sb_config.xvfb)
+                         )
+                         and not driver.config.headless
++                        and os.environ.get("SB_NO_XVFB", "0") != "1"
+                         and (
+                             not hasattr(sb_config, "_virtual_display")
+                             or not sb_config._virtual_display
+--- a/seleniumbase/fixtures/base_case.py
++++ b/seleniumbase/fixtures/base_case.py
+@@ -15124,6 +15124,8 @@
+                     sb_config._vd_list.append(self._xvfb_display)
+ 
+     def __activate_virtual_display(self):
++        if os.environ.get("SB_NO_XVFB", "0") == "1":
++            return
+         if self.undetectable and not (self.headless or self.headless2):
+             from sbvirtualdisplay import Display
+             import Xlib.display
+--- a/seleniumbase/plugins/selenium_plugin.py
++++ b/seleniumbase/plugins/selenium_plugin.py
+@@ -1518,6 +1518,7 @@
+         if (
+             shared_utils.is_linux()
+             and (not self.options.headed or self.options.xvfb)
++            and os.environ.get("SB_NO_XVFB", "0") != "1"
+         ):
+             width = settings.HEADLESS_START_WIDTH
+             height = settings.HEADLESS_START_HEIGHT
+--- a/seleniumbase/undetected/cdp_driver/cdp_util.py
++++ b/seleniumbase/undetected/cdp_driver/cdp_util.py
+@@ -52,7 +52,7 @@
+ ):
+     """This is only needed on Linux."""
+     reset_virtual_display = False
+-    if IS_LINUX and (not headed or xvfb):
++    if IS_LINUX and (not headed or xvfb) and os.environ.get("SB_NO_XVFB", "0") != "1":
+         if (
+             not hasattr(sb_config, "_closed_connection_ids")
+             or not isinstance(sb_config._closed_connection_ids, list)
+@@ -68,6 +68,7 @@
+     if (
+         IS_LINUX
+         and (not headed or xvfb)
++        and os.environ.get("SB_NO_XVFB", "0") != "1"
+         and (
+             not hasattr(sb_config, "_virtual_display")
+             or not sb_config._virtual_display
+@@ -593,7 +594,8 @@
+                 platform_var = platform_var[1:-1]
+             elif platform_var.startswith("'") and platform_var.endswith("'"):
+                 platform_var = platform_var[1:-1]
+-    if IS_LINUX and not headless and not headed and not xvfb:
++    _no_xvfb = os.environ.get("SB_NO_XVFB", "0") == "1"
++    if IS_LINUX and not headless and not headed and not xvfb and not _no_xvfb:
+         xvfb = True  # The default setting on Linux
+     if port and not host:
+         host = "127.0.0.1"  # Assume localhost
